@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hierarchical Batch Tree Manager</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #080c10;
+    --bg2: #0d1117;
+    --bg3: #111820;
+    --bg4: #16202b;
+    --border: #1e2d3d;
+    --border2: #243444;
+    --text: #c9d1d9;
+    --text2: #8b949e;
+    --text3: #495767;
+    --accent: #00d4aa;
+    --accent2: #00b894;
+    --green: #3fb950;
+    --red: #f85149;
+    --orange: #e3b341;
+    --blue: #58a6ff;
+    --purple: #bc8cff;
+    --running-glow: 0 0 12px rgba(63,185,80,0.35);
+    --found-glow: 0 0 20px rgba(88,166,255,0.5);
+    --mono: 'JetBrains Mono', monospace;
+    --display: 'Syne', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── HEADER ── */
+  .app-header {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    backdrop-filter: blur(8px);
+  }
+  .app-logo {
+    font-family: var(--display);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .app-logo span { color: var(--text2); font-weight: 400; }
+  .header-status {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--text3);
+  }
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--text3);
+    transition: background 0.3s;
+  }
+  .status-dot.running { background: var(--green); box-shadow: var(--running-glow); animation: pulse 1.5s infinite; }
+  .status-dot.found   { background: var(--blue);  box-shadow: var(--found-glow); }
+  .status-dot.stopped { background: var(--red); }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  /* ── MAIN LAYOUT ── */
+  .container { max-width: 1280px; margin: 0 auto; padding: 20px; }
+
+  /* ── INPUT PANEL ── */
+  .input-panel {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 20px;
+  }
+  .input-label {
+    font-family: var(--display);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text2);
+    margin-bottom: 8px;
+  }
+  .hash-input-row { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+  .hash-input {
+    flex: 1;
+    min-width: 200px;
+    background: var(--bg3);
+    border: 1px solid var(--border2);
+    border-radius: 5px;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 10px 14px;
+    outline: none;
+    transition: border-color 0.2s;
+    letter-spacing: 0.05em;
+  }
+  .hash-input:focus { border-color: var(--accent); }
+  .hash-input.error { border-color: var(--red); }
+  .hash-error { color: var(--red); font-size: 11px; margin-top: 5px; display: none; }
+  .hash-error.show { display: block; }
+
+  .btn {
+    background: var(--bg3);
+    border: 1px solid var(--border2);
+    border-radius: 5px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 10px 18px;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .btn:hover { background: var(--bg4); border-color: var(--text3); }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--accent2); border-color: var(--accent); color: #000; font-weight: 700; }
+  .btn.primary:hover { background: var(--accent); }
+  .btn.danger  { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover  { background: rgba(248,81,73,0.12); }
+  .btn.warn    { border-color: var(--orange); color: var(--orange); }
+  .btn.warn:hover  { background: rgba(227,179,65,0.12); }
+  .btn.info    { border-color: var(--blue); color: var(--blue); }
+  .btn.info:hover  { background: rgba(88,166,255,0.12); }
+  .btn.sm { padding: 5px 10px; font-size: 11px; }
+  .btn:disabled { opacity: 0.35; cursor: default; pointer-events: none; }
+
+  /* ── GLOBAL CONTROLS ── */
+  .global-controls {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 16px;
+  }
+  .global-stats {
+    margin-left: auto; display: flex; gap: 16px; align-items: center;
+    font-size: 11px; color: var(--text2);
+  }
+  .global-stats span { color: var(--text); font-weight: 600; }
+
+  /* ── MATCH BANNER ── */
+  .match-banner {
+    display: none;
+    background: linear-gradient(135deg, rgba(88,166,255,0.12), rgba(188,140,255,0.08));
+    border: 1px solid var(--blue);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 20px;
+    animation: fadeIn 0.4s ease;
+  }
+  .match-banner.show { display: block; }
+  .match-title {
+    font-family: var(--display);
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--blue);
+    letter-spacing: 0.06em;
+    margin-bottom: 14px;
+    text-align: center;
+  }
+  .match-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .match-item { background: var(--bg3); border-radius: 5px; padding: 10px 12px; }
+  .match-item-label { font-size: 10px; color: var(--text3); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 4px; }
+  .match-item-value { color: var(--blue); font-size: 13px; font-weight: 600; word-break: break-all; }
+  .match-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+
+  @keyframes fadeIn { from{opacity:0;transform:translateY(-8px)} to{opacity:1;transform:none} }
+
+  /* ── TREE ── */
+  .tree-container {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .tree-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--display);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text2);
+  }
+
+  /* Each node card */
+  .node-wrapper {
+    border-left: 2px solid transparent;
+    transition: border-color 0.3s;
+  }
+  .node-wrapper.running  { border-left-color: var(--green); }
+  .node-wrapper.stopped  { border-left-color: var(--red); }
+  .node-wrapper.paused   { border-left-color: var(--orange); }
+  .node-wrapper.found    { border-left-color: var(--blue); }
+  .node-wrapper.completed{ border-left-color: var(--text3); }
+
+  .node-card {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s;
+    position: relative;
+  }
+  .node-card:hover { background: var(--bg3); }
+
+  .node-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .node-toggle { font-size: 10px; color: var(--text3); width: 12px; flex-shrink: 0; }
+  .node-id {
+    font-family: var(--display);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: 0.02em;
+  }
+  .node-status-badge {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    padding: 2px 7px;
+    border-radius: 3px;
+    text-transform: uppercase;
+  }
+  .badge-running  { background: rgba(63,185,80,0.15);  color: var(--green); }
+  .badge-stopped  { background: rgba(248,81,73,0.15);  color: var(--red); }
+  .badge-paused   { background: rgba(227,179,65,0.15); color: var(--orange); }
+  .badge-found    { background: rgba(88,166,255,0.2);  color: var(--blue); }
+  .badge-completed{ background: rgba(73,87,103,0.3);   color: var(--text3); }
+  .badge-pending  { background: rgba(73,87,103,0.2);   color: var(--text3); }
+
+  .node-progress-bar {
+    height: 3px;
+    background: var(--bg4);
+    border-radius: 2px;
+    margin-bottom: 6px;
+    overflow: hidden;
+  }
+  .node-progress-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.3s, background 0.3s;
+    background: var(--green);
+  }
+  .node-progress-fill.found    { background: var(--blue); }
+  .node-progress-fill.stopped  { background: var(--red); }
+  .node-progress-fill.completed{ background: var(--text3); }
+
+  .node-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 4px 10px;
+    font-size: 10.5px;
+    color: var(--text2);
+    margin-bottom: 7px;
+  }
+  .node-stat { display: flex; justify-content: space-between; gap: 6px; }
+  .node-stat-val { color: var(--text); font-weight: 500; }
+
+  .node-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* children container */
+  .node-children {
+    overflow: hidden;
+    max-height: 0;
+    transition: max-height 0.35s cubic-bezier(0.4,0,0.2,1);
+  }
+  .node-children.open { max-height: none; }
+
+  /* indent per depth */
+  .node-indent { padding-left: 20px; }
+
+  /* ── EMPTY STATE ── */
+  .empty-state {
+    padding: 48px 20px;
+    text-align: center;
+    color: var(--text3);
+  }
+  .empty-state .icon { font-size: 36px; margin-bottom: 10px; }
+  .empty-state p { font-size: 13px; }
+
+  /* ── SCROLLBAR ── */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 3px; }
+
+  /* ── TOAST ── */
+  .toast-area { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    background: var(--bg3); border: 1px solid var(--border2);
+    border-radius: 6px; padding: 10px 16px; font-size: 12px;
+    color: var(--text); min-width: 200px;
+    animation: toastIn 0.2s ease, toastOut 0.3s ease 2.5s forwards;
+  }
+  @keyframes toastIn  { from{opacity:0;transform:translateX(20px)} to{opacity:1;transform:none} }
+  @keyframes toastOut { to{opacity:0;transform:translateX(20px)} }
+
+  /* ── RESPONSIVE ── */
+  @media (max-width: 600px) {
+    .container { padding: 12px; }
+    .node-stats { grid-template-columns: repeat(2, 1fr); }
+    .global-stats { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ─── HEADER ─── -->
+<header class="app-header">
+  <div class="app-logo">HBTM <span>/ Batch Tree Manager</span></div>
+  <div class="header-status">
+    <div class="status-dot" id="globalDot"></div>
+    <span id="globalStatusText">Idle</span>
+  </div>
+</header>
+
+<!-- ─── MAIN ─── -->
+<div class="container">
+
+  <!-- INPUT PANEL -->
+  <div class="input-panel">
+    <div class="input-label">Paste Verification Hash (SHA-256)</div>
+    <div class="hash-input-row">
+      <input type="text" class="hash-input" id="hashInput"
+        placeholder="e.g. a3f5c2d1e9b8074c6d5e3a2b1f0e9d8c7b6a5948372615243546576889aabb"
+        autocomplete="off" autocorrect="off" spellcheck="false"/>
+      <button class="btn primary" id="btnStart">Start</button>
+      <button class="btn" id="btnResume">Resume Session</button>
+    </div>
+    <div class="hash-error" id="hashError">Invalid SHA-256 hash (must be exactly 64 hex characters)</div>
+  </div>
+
+  <!-- GLOBAL CONTROLS -->
+  <div class="global-controls">
+    <button class="btn danger sm" id="btnStopAll" disabled>⏹ Stop All</button>
+    <button class="btn warn sm" id="btnPauseAll" disabled>⏸ Pause All</button>
+    <button class="btn sm" id="btnResumeAll" disabled>▶ Resume All</button>
+    <button class="btn sm" id="btnCollapseAll">⊟ Collapse All</button>
+    <button class="btn sm" id="btnExpandAll">⊞ Expand Roots</button>
+    <button class="btn info sm" id="btnExport">⬇ Export</button>
+    <div class="global-stats">
+      Total Ops: <span id="statsOps">0</span> &nbsp;|&nbsp;
+      Nodes: <span id="statsNodes">0</span> &nbsp;|&nbsp;
+      Speed: <span id="statsSpeed">0</span>/s &nbsp;|&nbsp;
+      Elapsed: <span id="statsElapsed">00:00:00</span>
+    </div>
+  </div>
+
+  <!-- MATCH BANNER -->
+  <div class="match-banner" id="matchBanner">
+    <div class="match-title">⬡ MATCH FOUND ⬡</div>
+    <div class="match-grid">
+      <div class="match-item"><div class="match-item-label">Matched Value</div><div class="match-item-value" id="mValue">-</div></div>
+      <div class="match-item"><div class="match-item-label">Matched Variant</div><div class="match-item-value" id="mVariant">-</div></div>
+      <div class="match-item"><div class="match-item-label">Found Branch</div><div class="match-item-value" id="mBranch">-</div></div>
+      <div class="match-item"><div class="match-item-label">Elapsed Time</div><div class="match-item-value" id="mElapsed">-</div></div>
+      <div class="match-item"><div class="match-item-label">Total Operations</div><div class="match-item-value" id="mOps">-</div></div>
+      <div class="match-item"><div class="match-item-label">Timestamp</div><div class="match-item-value" id="mTs">-</div></div>
+    </div>
+    <div class="match-actions">
+      <button class="btn info" id="btnCopyResult">📋 Copy Result</button>
+      <button class="btn" id="btnResumeSearch">↻ Resume Search</button>
+      <button class="btn info" id="btnExportResult">⬇ Export Session</button>
+    </div>
+  </div>
+
+  <!-- TREE -->
+  <div class="tree-container">
+    <div class="tree-header">
+      🌲 Batch Tree
+      <span style="color:var(--text3);font-size:10px;font-weight:400;margin-left:auto" id="treeInfo">No session active</span>
+    </div>
+    <div id="treeRoot">
+      <div class="empty-state">
+        <div class="icon">⬡</div>
+        <p>Enter a SHA-256 hash and click Start to begin batch processing.</p>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- TOAST AREA -->
+<div class="toast-area" id="toastArea"></div>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     INLINE WEB WORKER SCRIPT (stringified, spawned via Blob URL)
+     ═══════════════════════════════════════════════════════════════════ -->
+<script id="workerScript" type="text/plain">
+/**
+ * Batch Worker — runs inside a Web Worker.
+ * Receives messages:
+ *   { type: 'start',  nodeId, prefix, startFrom, targetHash }
+ *   { type: 'pause'  }
+ *   { type: 'resume' }
+ *   { type: 'stop'   }
+ *
+ * Posts messages:
+ *   { type: 'progress', nodeId, current, ops, speed, elapsed }
+ *   { type: 'matched',  nodeId, value, variant }
+ *   { type: 'completed',nodeId, lastValue }
+ */
+
+/* ── Crypto helper (SubtleCrypto inside worker) ── */
+async function sha256hex(str) {
+  const buf = new TextEncoder().encode(str);
+  const hash = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2,'0')).join('');
+}
+
+/* ── Candidate normalization pipeline ── */
+function generateVariants(candidate) {
+  const s = String(candidate);
+  return [
+    s,
+    s.toLowerCase(),
+    s.toUpperCase(),
+    s.padStart(12,'0'),
+    s.padStart(16,'0'),
+    '0x' + s,
+    's' + s,
+    'ID' + s,
+    s + '00',
+  ];
+}
+
+/* ── Worker state ── */
+let running = false;
+let paused  = false;
+let stopped = false;
+let nodeId, prefix, targetHash;
+let current, ops, startTime, lastReportTime, lastReportOps;
+let BATCH_SIZE = 500; // candidates per microtask tick
+
+self.onmessage = async (e) => {
+  const msg = e.data;
+  if (msg.type === 'start') {
+    nodeId    = msg.nodeId;
+    prefix    = String(msg.prefix);
+    targetHash= msg.targetHash;
+    current   = msg.startFrom != null ? BigInt(msg.startFrom) : BigInt(prefix + '0'.repeat(Math.max(0, 10 - prefix.length)));
+    ops       = msg.resumeOps || 0;
+    startTime = Date.now() - (msg.resumeElapsed || 0);
+    lastReportTime = Date.now();
+    lastReportOps  = ops;
+    running = true; paused = false; stopped = false;
+    loop();
+  } else if (msg.type === 'pause') {
+    paused = true;
+  } else if (msg.type === 'resume') {
+    if (paused) { paused = false; loop(); }
+  } else if (msg.type === 'stop') {
+    stopped = true; running = false;
+  }
+};
+
+async function loop() {
+  if (!running || stopped) return;
+  if (paused) return;
+
+  const rangeEnd = BigInt(prefix) * BigInt(10) ** BigInt(Math.max(1, 10 - prefix.length + 1) + 1);
+
+  while (!stopped && !paused) {
+    // Process BATCH_SIZE candidates
+    for (let i = 0; i < BATCH_SIZE && !stopped && !paused; i++) {
+      const candidate = String(current);
+      // Check prefix still matches (finished this node's range)
+      if (!candidate.startsWith(prefix)) {
+        // Completed all values for this prefix range
+        self.postMessage({ type: 'completed', nodeId, lastValue: String(current - 1n) });
+        stopped = true;
+        return;
+      }
+
+      const variants = generateVariants(candidate);
+      for (const variant of variants) {
+        const hash = await sha256hex(variant);
+        if (hash === targetHash) {
+          self.postMessage({ type: 'matched', nodeId, value: candidate, variant });
+          stopped = true;
+          return;
+        }
+      }
+      current++;
+      ops++;
+    }
+
+    // Report progress
+    const now = Date.now();
+    const elapsed = now - startTime;
+    const dt = (now - lastReportTime) / 1000 || 0.001;
+    const speed = Math.round((ops - lastReportOps) / dt);
+    lastReportTime = now; lastReportOps = ops;
+
+    self.postMessage({
+      type: 'progress',
+      nodeId,
+      current: String(current),
+      ops,
+      speed,
+      elapsed
+    });
+
+    // Yield to event loop to avoid freezing
+    await new Promise(r => setTimeout(r, 0));
+  }
+}
+</script>
+
+<!-- ═══════════════════════════════════════
+     MAIN APPLICATION SCRIPT
+════════════════════════════════════════ -->
+<script>
+'use strict';
+
+/* ═══════════════════════════════════════════════
+   CONSTANTS
+═══════════════════════════════════════════════ */
+const ROOT_PREFIXES = ['61','62','63','64','65','66','67','68','69',
+  '70','71','72','73','74','75','76','77','78','79','80',
+  '81','82','83','84','85','86','87','88','89','90',
+  '91','92','93','94','95','96','97','98','99'];
+
+const SAVE_KEY    = 'hbtm_session_v2';
+const SAVE_EVERY  = 2000; // ms
+const UI_REFRESH  = 300;  // ms
+
+/* ═══════════════════════════════════════════════
+   GLOBAL STATE
+═══════════════════════════════════════════════ */
+let targetHash   = null;
+let sessionStart = null;
+let matchResult  = null;
+let globalStopped= false;
+
+// Map: nodeId → NodeState
+const nodes = new Map();
+
+// Set: nodeId → Web Worker
+const workers = new Map();
+
+// DOM element cache
+const domCache = new Map();
+
+let totalOps   = 0;
+let totalSpeed = 0;
+
+/* ═══════════════════════════════════════════════
+   NODE STATE MODEL
+═══════════════════════════════════════════════ */
+function makeNode(id, prefix, depth, parentId) {
+  return {
+    id,
+    prefix,
+    depth,
+    parentId,
+    children: [],          // child node IDs
+    status: 'pending',     // pending|running|paused|stopped|completed|found
+    current: null,
+    ops: 0,
+    speed: 0,
+    elapsed: 0,
+    expanded: false,
+    startTime: null,
+    resumeOps: 0,
+    resumeElapsed: 0,
+    completedUpto: null,
+    workerRunning: false,
+  };
+}
+
+/* ═══════════════════════════════════════════════
+   WORKER BLOB URL (built once)
+═══════════════════════════════════════════════ */
+const workerCode = document.getElementById('workerScript').textContent;
+const workerBlob = new Blob([workerCode], { type: 'text/javascript' });
+const workerURL  = URL.createObjectURL(workerBlob);
+
+/* ═══════════════════════════════════════════════
+   WORKER MANAGEMENT
+═══════════════════════════════════════════════ */
+function spawnWorker(node, startFrom) {
+  if (workers.has(node.id)) terminateWorker(node.id);
+  if (globalStopped) return;
+
+  const w = new Worker(workerURL);
+  workers.set(node.id, w);
+  node.status = 'running';
+  node.workerRunning = true;
+  if (!node.startTime) node.startTime = Date.now();
+
+  w.onmessage = onWorkerMessage;
+  w.onerror   = (e) => console.error('Worker error', node.id, e);
+
+  w.postMessage({
+    type: 'start',
+    nodeId: node.id,
+    prefix: node.prefix,
+    startFrom: startFrom || null,
+    targetHash,
+    resumeOps: node.resumeOps,
+    resumeElapsed: node.resumeElapsed,
+  });
+}
+
+function terminateWorker(nodeId) {
+  const w = workers.get(nodeId);
+  if (w) { w.terminate(); workers.delete(nodeId); }
+  const n = nodes.get(nodeId);
+  if (n) { n.workerRunning = false; }
+}
+
+function pauseWorker(nodeId) {
+  const w = workers.get(nodeId);
+  if (w) w.postMessage({ type: 'pause' });
+  const n = nodes.get(nodeId);
+  if (n) { n.status = 'paused'; }
+}
+
+function resumeWorker(nodeId) {
+  const w = workers.get(nodeId);
+  if (w) w.postMessage({ type: 'resume' });
+  const n = nodes.get(nodeId);
+  if (n && n.status === 'paused') n.status = 'running';
+}
+
+function stopWorker(nodeId) {
+  const w = workers.get(nodeId);
+  if (w) { w.postMessage({ type: 'stop' }); }
+  terminateWorker(nodeId);
+  const n = nodes.get(nodeId);
+  if (n) { n.status = 'stopped'; n.workerRunning = false; }
+}
+
+/* ═══════════════════════════════════════════════
+   WORKER MESSAGE HANDLER
+═══════════════════════════════════════════════ */
+function onWorkerMessage(e) {
+  const msg = e.data;
+  const node = nodes.get(msg.nodeId);
+  if (!node) return;
+
+  if (msg.type === 'progress') {
+    node.current    = msg.current;
+    node.ops        = msg.ops;
+    node.speed      = msg.speed;
+    node.elapsed    = msg.elapsed;
+    node.completedUpto = msg.current;
+
+  } else if (msg.type === 'completed') {
+    node.status     = 'completed';
+    node.completedUpto = msg.lastValue;
+    node.workerRunning = false;
+    terminateWorker(node.id);
+
+  } else if (msg.type === 'matched') {
+    handleMatch(node, msg.value, msg.variant);
+  }
+}
+
+/* ═══════════════════════════════════════════════
+   MATCH HANDLER
+═══════════════════════════════════════════════ */
+function handleMatch(node, value, variant) {
+  globalStopped = true;
+  matchResult = {
+    value, variant,
+    branch: node.id,
+    elapsed: formatTime(Date.now() - sessionStart),
+    ops: totalOps,
+    ts: new Date().toISOString(),
+  };
+
+  // Stop ALL workers
+  for (const [id] of workers) stopWorker(id);
+  nodes.forEach(n => {
+    if (n.status !== 'found') n.status = 'stopped';
+  });
+  node.status = 'found';
+
+  showMatchBanner();
+  updateGlobalStatus('found');
+  saveSession();
+  toast('🎯 Match found in branch ' + node.id, 'blue');
+}
+
+/* ═══════════════════════════════════════════════
+   TREE OPERATIONS
+═══════════════════════════════════════════════ */
+
+/** Create & start all root nodes */
+function startSession(hash) {
+  targetHash   = hash;
+  sessionStart = Date.now();
+  globalStopped= false;
+  matchResult  = null;
+  nodes.clear();
+  workers.forEach(w => w.terminate());
+  workers.clear();
+
+  document.getElementById('treeRoot').innerHTML = '';
+  document.getElementById('matchBanner').classList.remove('show');
+  domCache.clear();
+
+  ROOT_PREFIXES.forEach(prefix => {
+    const node = makeNode(prefix, prefix, 0, null);
+    nodes.set(prefix, node);
+  });
+
+  // Render all root nodes
+  ROOT_PREFIXES.forEach(prefix => {
+    const el = createNodeElement(prefix);
+    document.getElementById('treeRoot').appendChild(el);
+  });
+
+  // Start all root workers
+  ROOT_PREFIXES.forEach(prefix => {
+    spawnWorker(nodes.get(prefix));
+  });
+
+  updateGlobalStatus('running');
+  document.getElementById('treeInfo').textContent = `Session started · ${ROOT_PREFIXES.length} root branches`;
+  enableControls(true);
+}
+
+/** Expand a node: create 10 children (prefix + 0..9) */
+function expandNode(nodeId) {
+  const node = nodes.get(nodeId);
+  if (!node || node.children.length > 0) return;
+
+  for (let d = 0; d <= 9; d++) {
+    const childPrefix = node.prefix + d;
+    const childId = childPrefix;
+    if (nodes.has(childId)) continue;
+
+    const child = makeNode(childId, childPrefix, node.depth + 1, nodeId);
+    nodes.set(childId, child);
+    node.children.push(childId);
+
+    // Smart inheritance: figure out if this child range is already completed
+    applySmartInheritance(node, child);
+  }
+
+  node.expanded = true;
+
+  // Render children into DOM
+  const parentEl = domCache.get(nodeId);
+  if (parentEl) {
+    const childrenContainer = parentEl.querySelector('.node-children');
+    for (const childId of node.children) {
+      const childEl = createNodeElement(childId);
+      childrenContainer.appendChild(childEl);
+    }
+    childrenContainer.classList.add('open');
+    // Update toggle indicator
+    const toggle = parentEl.querySelector('.node-toggle');
+    if (toggle) toggle.textContent = '▾';
+  }
+
+  // Start children that aren't completed
+  for (const childId of node.children) {
+    const child = nodes.get(childId);
+    if (child.status === 'pending' && !globalStopped) {
+      spawnWorker(child, child.startFrom || null);
+    }
+  }
+
+  saveSession();
+}
+
+/**
+ * Smart Inheritance:
+ * If parent has processed past this child's range → mark completed.
+ * If parent is in the middle of this child's range → resume from parent's current.
+ */
+function applySmartInheritance(parent, child) {
+  if (!parent.completedUpto && !parent.current) return;
+
+  const upto = BigInt(parent.completedUpto || parent.current || (parent.prefix + '0'));
+  const childRangeStart = BigInt(child.prefix + '0'.repeat(10 - child.prefix.length));
+  const childRangeEnd   = BigInt(child.prefix + '9'.repeat(10 - child.prefix.length));
+
+  if (upto >= childRangeEnd) {
+    // Entire child range already done
+    child.status = 'completed';
+    child.completedUpto = String(childRangeEnd);
+    child.ops = Number(childRangeEnd - childRangeStart);
+  } else if (upto >= childRangeStart) {
+    // Partially done — resume from here
+    child.startFrom = String(upto + 1n);
+    child.resumeOps = Number(upto - childRangeStart + 1n);
+    child.resumeElapsed = parent.elapsed ? Math.round(parent.elapsed * 0.1) : 0;
+  }
+  // else: child starts fresh (before parent's range)
+}
+
+/** Stop a node and all its descendants */
+function stopSubtree(nodeId) {
+  const node = nodes.get(nodeId);
+  if (!node) return;
+  stopWorker(nodeId);
+  node.children.forEach(childId => stopSubtree(childId));
+}
+
+/** Pause a node and all its descendants */
+function pauseSubtree(nodeId) {
+  const node = nodes.get(nodeId);
+  if (!node) return;
+  pauseWorker(nodeId);
+  node.children.forEach(childId => pauseSubtree(childId));
+}
+
+/** Resume a node and all its descendants */
+function resumeSubtree(nodeId) {
+  const node = nodes.get(nodeId);
+  if (!node) return;
+  if (node.status === 'paused') resumeWorker(nodeId);
+  else if (node.status === 'stopped') spawnWorker(node, node.current);
+  node.children.forEach(childId => resumeSubtree(childId));
+}
+
+/** Run only this node — stop everything else */
+function runOnlyThis(nodeId) {
+  // Stop all except target path
+  nodes.forEach((n, id) => {
+    if (id !== nodeId) {
+      stopWorker(id);
+      if (n.status !== 'completed' && n.status !== 'found') n.status = 'stopped';
+    }
+  });
+  const node = nodes.get(nodeId);
+  if (node) {
+    if (node.status === 'stopped' || node.status === 'pending') {
+      spawnWorker(node, node.current);
+    } else if (node.status === 'paused') {
+      resumeWorker(nodeId);
+    }
+  }
+  toast('▶ Running only: ' + nodeId);
+}
+
+/* ═══════════════════════════════════════════════
+   DOM: CREATE NODE ELEMENT
+═══════════════════════════════════════════════ */
+function createNodeElement(nodeId) {
+  const node = nodes.get(nodeId);
+  const indent = node.depth * 20;
+
+  const wrapper = document.createElement('div');
+  wrapper.className = `node-wrapper ${node.status}`;
+  wrapper.id = `node-${nodeId}`;
+
+  wrapper.innerHTML = `
+    <div class="node-indent" style="padding-left:${indent}px">
+      <div class="node-card">
+        <div class="node-header">
+          <span class="node-toggle">${node.children.length > 0 ? (node.expanded ? '▾' : '▸') : '·'}</span>
+          <span class="node-id">${nodeId}</span>
+          <span class="node-status-badge badge-${node.status}">${node.status}</span>
+          <span style="margin-left:auto;font-size:10px;color:var(--text3)">${node.prefix}</span>
+        </div>
+        <div class="node-progress-bar">
+          <div class="node-progress-fill ${node.status}" style="width:0%"></div>
+        </div>
+        <div class="node-stats">
+          <div class="node-stat">Current<span class="node-stat-val nv-current">—</span></div>
+          <div class="node-stat">Completed<span class="node-stat-val nv-upto">—</span></div>
+          <div class="node-stat">Speed<span class="node-stat-val nv-speed">—</span></div>
+          <div class="node-stat">Ops<span class="node-stat-val nv-ops">0</span></div>
+          <div class="node-stat">Elapsed<span class="node-stat-val nv-elapsed">—</span></div>
+          <div class="node-stat">Children<span class="node-stat-val nv-children">0</span></div>
+        </div>
+        <div class="node-actions">
+          <button class="btn sm" onclick="expandNode('${nodeId}')">⊞ Expand</button>
+          <button class="btn sm danger" onclick="stopSubtree('${nodeId}')">⏹ Stop</button>
+          <button class="btn sm warn" onclick="pauseSubtree('${nodeId}')">⏸ Pause</button>
+          <button class="btn sm" onclick="resumeSubtree('${nodeId}')">▶ Resume</button>
+          <button class="btn sm info" onclick="runOnlyThis('${nodeId}')">◎ Only This</button>
+        </div>
+      </div>
+      <div class="node-children ${node.expanded ? 'open' : ''}"></div>
+    </div>
+  `;
+
+  domCache.set(nodeId, wrapper);
+  return wrapper;
+}
+
+/* ═══════════════════════════════════════════════
+   UI REFRESH LOOP (rAF-based, throttled)
+═══════════════════════════════════════════════ */
+let lastUIRefresh = 0;
+
+function uiLoop(ts) {
+  if (ts - lastUIRefresh >= UI_REFRESH) {
+    lastUIRefresh = ts;
+    refreshUI();
+  }
+  requestAnimationFrame(uiLoop);
+}
+
+function refreshUI() {
+  let ops = 0, speed = 0, nodeCount = 0;
+
+  nodes.forEach((node, nodeId) => {
+    nodeCount++;
+    ops   += node.ops;
+    speed += node.speed;
+
+    const wrapper = domCache.get(nodeId);
+    if (!wrapper) return;
+
+    // Update status class
+    wrapper.className = `node-wrapper ${node.status}`;
+
+    const badge = wrapper.querySelector('.node-status-badge');
+    if (badge) { badge.className = `node-status-badge badge-${node.status}`; badge.textContent = node.status; }
+
+    // Progress bar — for prefix-based estimation
+    const prefixLen = node.prefix.length;
+    const rangeSize = Math.pow(10, Math.max(1, 10 - prefixLen));
+    let pct = 0;
+    if (node.completedUpto) {
+      const start = BigInt(node.prefix + '0'.repeat(Math.max(1, 10 - prefixLen)));
+      try {
+        const done = BigInt(node.completedUpto) - start;
+        pct = Math.min(100, Math.max(0, Number(done) / rangeSize * 100));
+      } catch {}
+    }
+    if (node.status === 'completed') pct = 100;
+
+    const fill = wrapper.querySelector('.node-progress-fill');
+    if (fill) {
+      fill.style.width = pct.toFixed(2) + '%';
+      fill.className = `node-progress-fill ${node.status}`;
+    }
+
+    // Stats
+    const q = (sel) => wrapper.querySelector(sel);
+    if (q('.nv-current'))  q('.nv-current').textContent  = node.current  ? truncNum(node.current)  : '—';
+    if (q('.nv-upto'))     q('.nv-upto').textContent     = node.completedUpto ? truncNum(node.completedUpto) : '—';
+    if (q('.nv-speed'))    q('.nv-speed').textContent    = node.speed ? fmtOps(node.speed) + '/s' : '—';
+    if (q('.nv-ops'))      q('.nv-ops').textContent      = fmtNum(node.ops);
+    if (q('.nv-elapsed'))  q('.nv-elapsed').textContent  = node.elapsed  ? formatTime(node.elapsed) : '—';
+    if (q('.nv-children')) q('.nv-children').textContent = node.children.length;
+
+    // toggle icon
+    const toggle = wrapper.querySelector('.node-toggle');
+    if (toggle) toggle.textContent = node.children.length > 0 ? (node.expanded ? '▾' : '▸') : '·';
+  });
+
+  totalOps   = ops;
+  totalSpeed = speed;
+
+  document.getElementById('statsOps').textContent     = fmtNum(ops);
+  document.getElementById('statsNodes').textContent   = nodeCount;
+  document.getElementById('statsSpeed').textContent   = fmtOps(speed);
+  if (sessionStart) {
+    document.getElementById('statsElapsed').textContent = formatTime(Date.now() - sessionStart);
+  }
+}
+
+/* ═══════════════════════════════════════════════
+   AUTO-SAVE
+═══════════════════════════════════════════════ */
+function saveSession() {
+  try {
+    const snapshot = {
+      targetHash,
+      sessionStart,
+      matchResult,
+      globalStopped,
+      nodes: [],
+    };
+    nodes.forEach((n, id) => {
+      snapshot.nodes.push({
+        id: n.id,
+        prefix: n.prefix,
+        depth: n.depth,
+        parentId: n.parentId,
+        children: [...n.children],
+        status: n.status === 'running' ? 'stopped' : n.status, // workers won't resume automatically
+        current: n.current,
+        ops: n.ops,
+        elapsed: n.elapsed,
+        expanded: n.expanded,
+        completedUpto: n.completedUpto,
+        startFrom: n.startFrom,
+        resumeOps: n.ops,
+        resumeElapsed: n.elapsed,
+      });
+    });
+    localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot));
+  } catch (ex) { console.warn('Save failed', ex); }
+}
+
+function hasSavedSession() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    return !!(s.targetHash && s.nodes && s.nodes.length);
+  } catch { return false; }
+}
+
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return false;
+    const snapshot = JSON.parse(raw);
+    if (!snapshot.targetHash) return false;
+
+    targetHash   = snapshot.targetHash;
+    sessionStart = snapshot.sessionStart || Date.now();
+    matchResult  = snapshot.matchResult || null;
+    globalStopped= snapshot.globalStopped || false;
+
+    nodes.clear();
+    workers.forEach(w => w.terminate()); workers.clear();
+    document.getElementById('treeRoot').innerHTML = '';
+    domCache.clear();
+
+    // Restore flat node list
+    snapshot.nodes.forEach(n => {
+      const node = makeNode(n.id, n.prefix, n.depth, n.parentId);
+      node.children = n.children || [];
+      node.status   = n.status;
+      node.current  = n.current;
+      node.ops      = n.ops;
+      node.elapsed  = n.elapsed;
+      node.expanded = n.expanded;
+      node.completedUpto = n.completedUpto;
+      node.startFrom = n.startFrom || n.current;
+      node.resumeOps = n.resumeOps || n.ops;
+      node.resumeElapsed = n.resumeElapsed || n.elapsed;
+      nodes.set(node.id, node);
+    });
+
+    // Render root nodes
+    ROOT_PREFIXES.forEach(prefix => {
+      if (nodes.has(prefix)) {
+        const el = createNodeElement(prefix);
+        document.getElementById('treeRoot').appendChild(el);
+      }
+    });
+
+    // Render expanded children recursively
+    function renderChildren(parentId) {
+      const parent = nodes.get(parentId);
+      if (!parent || !parent.expanded || parent.children.length === 0) return;
+      const parentEl = domCache.get(parentId);
+      if (!parentEl) return;
+      const container = parentEl.querySelector('.node-children');
+      parent.children.forEach(childId => {
+        if (nodes.has(childId)) {
+          const childEl = createNodeElement(childId);
+          container.appendChild(childEl);
+          renderChildren(childId);
+        }
+      });
+      container.classList.add('open');
+    }
+    ROOT_PREFIXES.forEach(p => renderChildren(p));
+
+    // Update hash input
+    document.getElementById('hashInput').value = targetHash;
+
+    if (matchResult) {
+      showMatchBanner();
+      updateGlobalStatus('found');
+    } else {
+      updateGlobalStatus(globalStopped ? 'stopped' : 'running');
+    }
+
+    document.getElementById('treeInfo').textContent = `Session restored · ${nodes.size} nodes`;
+    enableControls(true);
+    return true;
+  } catch (ex) {
+    console.error('Resume failed', ex);
+    return false;
+  }
+}
+
+/* ═══════════════════════════════════════════════
+   MATCH BANNER
+═══════════════════════════════════════════════ */
+function showMatchBanner() {
+  if (!matchResult) return;
+  document.getElementById('mValue').textContent   = matchResult.value;
+  document.getElementById('mVariant').textContent = matchResult.variant;
+  document.getElementById('mBranch').textContent  = matchResult.branch;
+  document.getElementById('mElapsed').textContent = matchResult.elapsed;
+  document.getElementById('mOps').textContent     = fmtNum(matchResult.ops);
+  document.getElementById('mTs').textContent      = matchResult.ts;
+  document.getElementById('matchBanner').classList.add('show');
+}
+
+/* ═══════════════════════════════════════════════
+   HELPERS
+═══════════════════════════════════════════════ */
+function validateHash(h) { return /^[a-fA-F0-9]{64}$/.test(h.trim()); }
+
+function formatTime(ms) {
+  const s = Math.floor(ms / 1000);
+  const hh = String(Math.floor(s / 3600)).padStart(2,'0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2,'0');
+  const ss = String(s % 60).padStart(2,'0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function fmtNum(n) {
+  if (n == null) return '0';
+  return Number(n).toLocaleString();
+}
+
+function fmtOps(n) {
+  if (n >= 1e6)  return (n/1e6).toFixed(1) + 'M';
+  if (n >= 1e3)  return (n/1e3).toFixed(1) + 'K';
+  return String(Math.round(n));
+}
+
+function truncNum(s) {
+  if (!s) return '—';
+  if (s.length > 12) return s.slice(0,5) + '…' + s.slice(-5);
+  return s;
+}
+
+function updateGlobalStatus(state) {
+  const dot  = document.getElementById('globalDot');
+  const text = document.getElementById('globalStatusText');
+  dot.className = 'status-dot ' + state;
+  const labels = { running:'Running', stopped:'Stopped', found:'Match Found!', idle:'Idle' };
+  text.textContent = labels[state] || state;
+}
+
+function enableControls(on) {
+  ['btnStopAll','btnPauseAll','btnResumeAll'].forEach(id => {
+    document.getElementById(id).disabled = !on;
+  });
+}
+
+function toast(msg, color) {
+  const area = document.getElementById('toastArea');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.style.borderColor = color === 'blue' ? 'var(--blue)' : color === 'red' ? 'var(--red)' : 'var(--border2)';
+  el.textContent = msg;
+  area.appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+function exportSession() {
+  const data = {
+    targetHash,
+    sessionStart,
+    matchResult,
+    exportedAt: new Date().toISOString(),
+    nodeCount: nodes.size,
+    totalOps,
+    nodes: [],
+  };
+  nodes.forEach(n => data.nodes.push({
+    id: n.id, prefix: n.prefix, status: n.status,
+    ops: n.ops, current: n.current, completedUpto: n.completedUpto
+  }));
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `hbtm_session_${Date.now()}.json`;
+  a.click();
+}
+
+/* ═══════════════════════════════════════════════
+   EVENT WIRING
+═══════════════════════════════════════════════ */
+document.getElementById('hashInput').addEventListener('input', (e) => {
+  e.target.value = e.target.value.trim();
+  const err = document.getElementById('hashError');
+  if (e.target.value && !validateHash(e.target.value)) {
+    e.target.classList.add('error');
+    err.classList.add('show');
+  } else {
+    e.target.classList.remove('error');
+    err.classList.remove('show');
+  }
+});
+
+document.getElementById('btnStart').addEventListener('click', () => {
+  const hash = document.getElementById('hashInput').value.trim();
+  if (!validateHash(hash)) {
+    document.getElementById('hashInput').classList.add('error');
+    document.getElementById('hashError').classList.add('show');
+    return;
+  }
+  // Stop any existing workers
+  workers.forEach(w => w.terminate()); workers.clear();
+  localStorage.removeItem(SAVE_KEY);
+  startSession(hash);
+  toast('▶ Session started · ' + ROOT_PREFIXES.length + ' root branches');
+});
+
+document.getElementById('btnResume').addEventListener('click', () => {
+  if (!hasSavedSession()) { toast('No saved session found'); return; }
+  if (loadSession()) {
+    toast('↺ Session restored successfully');
+  } else {
+    toast('⚠ Could not restore session');
+  }
+});
+
+document.getElementById('btnStopAll').addEventListener('click', () => {
+  workers.forEach((w, id) => stopWorker(id));
+  nodes.forEach(n => { if (n.status === 'running' || n.status === 'paused') n.status = 'stopped'; });
+  updateGlobalStatus('stopped');
+  toast('⏹ All workers stopped');
+});
+
+document.getElementById('btnPauseAll').addEventListener('click', () => {
+  workers.forEach((w, id) => pauseSubtree(id));
+  updateGlobalStatus('stopped');
+  toast('⏸ All workers paused');
+});
+
+document.getElementById('btnResumeAll').addEventListener('click', () => {
+  if (globalStopped) return;
+  nodes.forEach((n, id) => {
+    if (n.status === 'paused' || n.status === 'stopped') resumeSubtree(id);
+  });
+  updateGlobalStatus('running');
+  toast('▶ All workers resumed');
+});
+
+document.getElementById('btnCollapseAll').addEventListener('click', () => {
+  nodes.forEach((n, id) => {
+    if (n.depth === 0) {
+      const wrapper = domCache.get(id);
+      if (wrapper) {
+        const cc = wrapper.querySelector('.node-children');
+        if (cc) cc.classList.remove('open');
+      }
+    }
+  });
+});
+
+document.getElementById('btnExpandAll').addEventListener('click', () => {
+  ROOT_PREFIXES.forEach(p => {
+    const node = nodes.get(p);
+    if (node && node.children.length === 0) expandNode(p);
+    else if (node) {
+      const wrapper = domCache.get(p);
+      if (wrapper) wrapper.querySelector('.node-children')?.classList.add('open');
+    }
+  });
+});
+
+document.getElementById('btnExport').addEventListener('click', exportSession);
+document.getElementById('btnExportResult').addEventListener('click', exportSession);
+
+document.getElementById('btnCopyResult').addEventListener('click', () => {
+  if (!matchResult) return;
+  navigator.clipboard?.writeText(JSON.stringify(matchResult, null, 2));
+  toast('📋 Copied to clipboard');
+});
+
+document.getElementById('btnResumeSearch').addEventListener('click', () => {
+  globalStopped = false;
+  matchResult   = null;
+  document.getElementById('matchBanner').classList.remove('show');
+  nodes.forEach((n, id) => {
+    if (n.status === 'found' || n.status === 'stopped') {
+      n.status = 'stopped'; // will be restarted below
+    }
+  });
+  ROOT_PREFIXES.forEach(p => {
+    const node = nodes.get(p);
+    if (node && node.status !== 'completed') spawnWorker(node, node.current);
+  });
+  updateGlobalStatus('running');
+  toast('↻ Search resumed');
+});
+
+// Periodic auto-save
+setInterval(saveSession, SAVE_EVERY);
+
+// Check for saved session on load
+window.addEventListener('load', () => {
+  if (hasSavedSession()) {
+    toast('💾 Saved session detected — click "Resume Session" to restore');
+    document.getElementById('btnResume').style.borderColor = 'var(--accent)';
+    document.getElementById('btnResume').style.color = 'var(--accent)';
+  }
+});
+
+// Start rAF UI loop
+requestAnimationFrame(uiLoop);
+</script>
+</body>
+</html>
